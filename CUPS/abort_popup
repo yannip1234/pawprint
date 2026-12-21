@@ -1,0 +1,8 @@
+#!/bin/sh
+# Cancel any CUPS command jobs targeting a popup:// queue.
+if [ "${DEVICE_URI%:*}" = "popup" ]; then exit 5; fi
+if [ -f "$6" ]; then
+    /bin/cat "$6"
+else
+    /bin/cat
+fi

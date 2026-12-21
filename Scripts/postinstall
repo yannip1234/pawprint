@@ -1,0 +1,145 @@
+#!/bin/sh
+# Pharos Popup Client postinstall script (macOS 14-27 arm64)
+
+PKGDIR="${PACKAGE_PATH%/*}"
+TARGET="${3:-/}"
+
+POPUPPLIST=/Library/LaunchAgents/com.pharos.popup.plist
+NOTIFYPLIST=/Library/LaunchAgents/com.pharos.notify.plist
+NOTIFYDPLIST=/Library/LaunchDaemons/com.pharos.psnotifyd.plist
+PREFSFILE="${TARGET%/}/Library/Preferences/com.pharos.popup.plist"
+FWAPP=/usr/libexec/ApplicationFirewall/socketfilterfw
+USEROVERRIDE=/tmp/com.pharos.notify.user
+GROUPOVERRIDE=/tmp/com.pharos.notify.group
+
+CUSTOMDIR=""
+if [ -d "$PKGDIR/Custom" ]; then
+    CUSTOMDIR="$PKGDIR/Custom"
+elif [ -d "$PKGDIR/.Custom" ]; then
+    CUSTOMDIR="$PKGDIR/.Custom"
+fi
+
+# User and group to use when running psnotifyd
+PSDAEMONUSER=""
+PSDAEMONGRP=""
+[ -f "${USEROVERRIDE}" ] && PSDAEMONUSER=$(/bin/cat "${USEROVERRIDE}")
+[ -f "${GROUPOVERRIDE}" ] && PSDAEMONGRP=$(/bin/cat "${GROUPOVERRIDE}")
+[ -z "${PSDAEMONUSER}" ] && PSDAEMONUSER=psnotify
+[ -z "${PSDAEMONGRP}" ] && PSDAEMONGRP="${PSDAEMONUSER}"
+DAEMONDESC="Pharos Notify Daemon"
+
+# Ensure backend and filter permissions meet CUPS strict requirements (root:wheel 0700 / 0755)
+if [ -f "${TARGET%/}/usr/libexec/cups/backend/popup" ]; then
+    /usr/sbin/chown root:wheel "${TARGET%/}/usr/libexec/cups/backend/popup"
+    /bin/chmod 700 "${TARGET%/}/usr/libexec/cups/backend/popup"
+fi
+if [ -f "${TARGET%/}/usr/libexec/cups/filter/abort_popup" ]; then
+    /usr/sbin/chown root:wheel "${TARGET%/}/usr/libexec/cups/filter/abort_popup"
+    /bin/chmod 755 "${TARGET%/}/usr/libexec/cups/filter/abort_popup"
+fi
+
+# Adjust UserName in psnotifyd LaunchDaemon plist and preserve root:wheel 0644
+DAEMON_TARGET="${TARGET%/}${NOTIFYDPLIST}"
+if [ -f "${DAEMON_TARGET}" ]; then
+    /usr/bin/defaults write "${DAEMON_TARGET}" UserName -string "${PSDAEMONUSER}"
+    /usr/bin/plutil -convert xml1 "${DAEMON_TARGET}"
+    /usr/sbin/chown root:wheel "${DAEMON_TARGET}"
+    /bin/chmod 644 "${DAEMON_TARGET}"
+fi
+for agent in "${TARGET%/}${POPUPPLIST}" "${TARGET%/}${NOTIFYPLIST}"; do
+    if [ -f "$agent" ]; then
+        /usr/sbin/chown root:wheel "$agent"
+        /bin/chmod 644 "$agent"
+    fi
+done
+
+# Install any custom files declared in InstallFiles.txt
+if [ -n "$CUSTOMDIR" ] && [ -f "$CUSTOMDIR/InstallFiles.txt" ]; then
+    { /bin/cat "$CUSTOMDIR/InstallFiles.txt"; echo ""; } | while IFS= read -r path; do
+        if [ -n "$path" ] && [ "${path#/}" != "$path" ]; then
+            file="$CUSTOMDIR/${path##*/}"
+            if [ -f "$file" ]; then
+                dir="${path%/*}"
+                /bin/mkdir -p "$dir"
+                /bin/cp -r "$file" "$path" || /usr/bin/logger -t "[InstallFiles]" "Failed to copy '$file' to '$path'"
+            fi
+        fi
+    done
+fi
+
+[ -f "$PREFSFILE" ] && /bin/chmod 644 "$PREFSFILE"
+
+# Run custom PostInstall.sh (e.g., Columbia PawPrint printer queue setup)
+if [ -n "$CUSTOMDIR" ] && [ -x "$CUSTOMDIR/PostInstall.sh" ]; then
+    (cd "$CUSTOMDIR" && "$CUSTOMDIR/PostInstall.sh") || /usr/bin/logger -t "[PharosPostInstall]" "Custom PostInstall.sh returned non-zero"
+fi
+
+console_uids() {
+    {
+        /usr/bin/stat -f "%u" /dev/console 2>/dev/null
+        /usr/bin/who 2>/dev/null | /usr/bin/awk '$2 == "console" { print $1 }' | /usr/bin/sort -u | while read -r u; do
+            [ -n "$u" ] && /usr/bin/id -u "$u" 2>/dev/null
+        done
+    } | /usr/bin/sort -u | /usr/bin/awk '$1 > 0'
+}
+
+if [ "$TARGET" = "/" ]; then
+    # Create dedicated unprivileged psnotify user & group if absent
+    if ! /usr/bin/dscl . -read "/Users/${PSDAEMONUSER}" >/dev/null 2>&1; then
+        if ! /usr/bin/dscl . -read "/Groups/${PSDAEMONGRP}" >/dev/null 2>&1; then
+            GROUPID=400
+            while /usr/bin/dscl . -list /Groups gid | /usr/bin/awk -v id="$GROUPID" '$2 == id { found=1 } END { exit !found }'; do
+                GROUPID=$((GROUPID + 1))
+                [ "$GROUPID" -gt 500 ] && exit 1
+            done
+            /usr/bin/dscl . -create "/Groups/${PSDAEMONGRP}"
+            /usr/bin/dscl . -create "/Groups/${PSDAEMONGRP}" PrimaryGroupID "${GROUPID}"
+            /usr/bin/dscl . -create "/Groups/${PSDAEMONGRP}" RecordName "${PSDAEMONGRP}"
+            /usr/bin/dscl . -create "/Groups/${PSDAEMONGRP}" RealName "${DAEMONDESC}"
+            /usr/bin/dscl . -create "/Groups/${PSDAEMONGRP}" Password \*
+        fi
+        GROUPID=$(/usr/bin/dscl . -read "/Groups/${PSDAEMONGRP}" PrimaryGroupID | /usr/bin/awk '{ print $2 }')
+
+        USERID=400
+        while /usr/bin/dscl . -list /Users uid | /usr/bin/awk -v id="$USERID" '$2 == id { found=1 } END { exit !found }'; do
+            USERID=$((USERID + 1))
+            [ "$USERID" -gt 500 ] && exit 1
+        done
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}"
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}" NFSHomeDirectory /var/empty
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}" Password \*
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}" PrimaryGroupID "${GROUPID}"
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}" RealName "${DAEMONDESC}"
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}" RecordName "${PSDAEMONUSER}"
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}" UniqueID "${USERID}"
+        /usr/bin/dscl . -create "/Users/${PSDAEMONUSER}" UserShell /usr/bin/false
+        /usr/bin/dscl . -delete "/Users/${PSDAEMONUSER}" PasswordPolicyOptions >/dev/null 2>&1 || true
+        /usr/bin/dscl . -delete "/Users/${PSDAEMONUSER}" AuthenticationAuthority >/dev/null 2>&1 || true
+    fi
+
+    # Update application firewall rules (best-effort)
+    if [ -x "$FWAPP" ]; then
+        "$FWAPP" --remove "/Library/Application Support/Pharos/Notify.app" >/dev/null 2>&1 || true
+        "$FWAPP" --remove "/Library/Application Support/Pharos/Popup.app" >/dev/null 2>&1 || true
+        "$FWAPP" --add "/Library/Application Support/Pharos/Notify.app" >/dev/null 2>&1 || true
+        "$FWAPP" --add "/Library/Application Support/Pharos/Popup.app" >/dev/null 2>&1 || true
+        "$FWAPP" --unblockapp "/Library/Application Support/Pharos/Notify.app" >/dev/null 2>&1 || true
+        "$FWAPP" --unblockapp "/Library/Application Support/Pharos/Popup.app" >/dev/null 2>&1 || true
+    fi
+
+    # Reload CUPS so it picks up the native arm64 popup backend and abort_popup filter
+    /usr/bin/killall -HUP cupsd >/dev/null 2>&1 || true
+
+    # Bootstrap LaunchDaemon and LaunchAgents using modern macOS launchctl (fixes macOS 11+/27 version bug)
+    /bin/launchctl bootout system/com.pharos.psnotifyd >/dev/null 2>&1 || true
+    /bin/launchctl bootstrap system "$NOTIFYDPLIST" >/dev/null 2>&1 || true
+
+    for uid in $(console_uids); do
+        /bin/launchctl bootout "gui/$uid/com.pharos.popup" >/dev/null 2>&1 || true
+        /bin/launchctl bootout "gui/$uid/com.pharos.notify" >/dev/null 2>&1 || true
+        /bin/launchctl bootstrap "gui/$uid" "$POPUPPLIST" >/dev/null 2>&1 || true
+        /bin/launchctl bootstrap "gui/$uid" "$NOTIFYPLIST" >/dev/null 2>&1 || true
+    done
+fi
+
+exit 0

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.pharos.popup</string>
+    <key>Program</key>
+    <string>/Library/Application Support/Pharos/Popup.app/Contents/MacOS/Popup</string>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>LaunchEvents</key>
+    <dict>
+        <key>com.apple.notifyd.matching</key>
+        <dict>
+            <key>com.pharos.popup.start</key>
+            <dict>
+                <key>Notification</key>
+                <string>com.pharos.popup.start</string>
+            </dict>
+        </dict>
+    </dict>
+</dict>
+</plist>

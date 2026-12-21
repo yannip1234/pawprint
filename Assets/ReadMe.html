@@ -1,0 +1,142 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head>
+	<meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+	<meta name="author" content="Pharos Systems International" />
+    <meta name="copyright" content="Copyright 2023 Pharos Systems International" />
+    <title>Pharos Popup and Notify for Mac OS X</title>
+
+    <style type="text/css">
+        body
+        {
+            font-family: Helvetica, Arial, sans-serif;
+            font-size: 14px;
+            margin-left: 0.2in;
+            margin-right: 0.1in;
+            counter-reset: section;
+            counter-reset: subsection;
+        }
+
+        em
+        {
+            font-weight: bold;
+            font-style: normal;
+        }
+
+        h1
+        {
+            font-size: 24px;
+            color: #F18522;
+            counter-reset: section;
+        }
+
+        h2
+        {
+            font-size: 18px;
+            color: #F18522;
+            counter-reset: subsection;
+        }
+
+        h3
+        {
+            font-size: 14px;
+            color: #F18522;
+        }
+
+        .copy
+        {
+            font-style: italic;
+            font-size: 10px;
+        }
+
+        a
+        {
+            font-weight: bold;
+            color: #2F4597
+        }
+
+        a:visited
+        {
+            font-weight: bold;
+            color: #2F4597;
+        }
+
+        a:hover
+        {
+            font-weight: bold;
+            color: #F18522;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Pharos Popup for Mac OS X</h1>
+
+    <h2>Quick Start</h2>
+
+    <ol>
+        <li>Earlier Popup and Notify installers were separate. Now the Popup Installer is modified to install both Popup and Notify.</li>
+		<li>Log in as an administrator and run the Popup installer to install Popup and Notify on your Mac&nbsp;OS&nbsp;X computers.</li>
+        <li>On each computer, use the Mac&nbsp;OS&nbsp;X Printer Setup Utility to add Popup printer queues.</li>
+    </ol>
+
+
+    <h2>Installing Popup </h2>
+
+    <p>To install Popup, obtain the Popup installer and run it:</p>
+
+    <ol>
+        <li>Obtain the file <em>Popup.dmg</em> from Pharos Systems.</li>
+        <li>Double-click this file to create a new disk image in Finder. This disk contains the Popup installer, <em>Popup.pkg</em>.</li>
+        <li>Double-click the installer to run it. You may be requested to authenticate yourself as an administrator.</li>
+        <li>Select a destination disk. You will only be able to select the startup disk.</li>
+        <li>Click <em>Install</em> (or <em>Upgrade</em>). The installer automatically installs Popup and required support files.</li>
+    </ol>
+
+    <p>Pharos Popup and Notify will now be running on the computer and will be automatically launched every time a user logs in.</p>
+
+    <h2>Configuring Printers</h2>
+
+    <p>To start using Popup for Mac&nbsp;OS&nbsp;X, add Popup printer queues on the computer:</p>
+
+    <ol>
+        <li>Open System Preferences and click on the <em>Printers &amp; Scanners</em> icon.</li>
+        <li>Click the <em>+</em> button.</li>
+        <li>Hold down the <em>Control</em> key on the keyboard and click anywhere on the toolbar. From the popup menu that appears, select <em>Customize Toolbar...</em>.</li>
+        <li>Drag the <em>Advanced</em> icon to the toolbar and close the customization dialog.</li>
+        <li>Click on the <em>Advanced</em> button in the toolbar.</li>
+        <li>From the <em>Type</em> popup button, select <em>Pharos Print Server</em>.</li>
+        <li>In the <em>URL</em> field, enter the URL for the desired Popup queue on a Pharos Print Server. This value should have the format &ldquo;popup://print_server_address/queue_name&rdquo;. The &ldquo;print_server_address&rdquo; should be replaced with the domain name or IP address of the Pharos Print Server. The &ldquo;queue_name&rdquo; should be replaced with the name of the desired queue on the Pharos Print Server. If a Print Server has the host name &ldquo;PharosServer&rdquo; and a Popup queue named &ldquo;MacQueue&rdquo;, the device URL should be &ldquo;popup://PharosServer/MacQueue&rdquo;.</li>
+        <li>In the <em>Name</em> field, enter a name for the new printer queue. This is the name that will be shown to users on the computer.</li>
+        <li>From the <em>Use</em> popup button, select the type of printer associated with the Popup queue. If the desired printer is not available, selecting &ldquo;Generic PostScript Printer&rdquo; will work in most cases.</li>
+        <li>Click <em>Add</em>. The new Popup queue will now show up in the list of printers.</li>
+        <li>To print to the new queue, select it from the printer popup button in the print dialog of any application.</li>	
+    </ol>
+<p>Popup installers can be modified to automatically add printer queues. Please see the Pharos Knowledge for further information.</p>
+    <h2>Removing Popup</h2>
+
+    <p>To remove Popup and Notify from a computer, run the Pharos Uninstaller:</p>
+
+    <ol>
+        <li>Launch the Uninstaller application in <em>/Library/Application Support/Pharos/Utilities</em>.</li>
+        <li>Select Pharos Popup and any other Pharos components that you would like to uninstall, then click <em>Continue</em>.</li>
+        <li>A list of the selected items will be shown. Click <em>Continue</em>.</li>
+        <li>Type in an administrator user name and password when required to do so. The selected components will be removed from the computer.</li>
+    </ol>
+
+    <h2>Notes</h2>
+
+    <p>If there are printers on the network that support Apple&rsquo;s Bonjour technology, users may be able to bypass the Pharos printing system. To avoid this problem, disable the Bonjour features of any such printers.</p>
+
+    <p>If the software firewall (ipfw) on the computer is active, the following ports must be opened for TCP traffic for Popup to work:</p>
+
+        <ol>
+            <li>515</li>
+            <li>28203</li>
+        </ol>
+
+    <p>The firewall in Mac&nbsp;OS&nbsp;X is disabled by default. If it has not been manually activated, these ports will already be open.</p>
+
+    <p class="copy">Copyright &copy; 2023 Pharos Systems International</p>
+</body>
+</html>

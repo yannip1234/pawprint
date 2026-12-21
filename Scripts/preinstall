@@ -1,0 +1,52 @@
+#!/bin/sh
+# Pharos Popup Client preinstall script (macOS 14-27 arm64)
+
+POPUPPLIST=/Library/LaunchAgents/com.pharos.popup.plist
+NOTIFYPLIST=/Library/LaunchAgents/com.pharos.notify.plist
+NOTIFYDPLIST=/Library/LaunchDaemons/com.pharos.psnotifyd.plist
+
+console_uids() {
+    {
+        /usr/bin/stat -f "%u" /dev/console 2>/dev/null
+        /usr/bin/who 2>/dev/null | /usr/bin/awk '$2 == "console" { print $1 }' | /usr/bin/sort -u | while read -r u; do
+            [ -n "$u" ] && /usr/bin/id -u "$u" 2>/dev/null
+        done
+    } | /usr/bin/sort -u | /usr/bin/awk '$1 > 0'
+}
+
+stop_agent() {
+    plist="$1"
+    label="$2"
+    for uid in $(console_uids); do
+        /bin/launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
+        [ -e "$plist" ] && /bin/launchctl bootout "gui/$uid" "$plist" >/dev/null 2>&1 || true
+    done
+    [ -e "$plist" ] && /bin/rm -f "$plist"
+}
+
+stop_daemon() {
+    plist="$1"
+    label="$2"
+    /bin/launchctl bootout "system/$label" >/dev/null 2>&1 || true
+    [ -e "$plist" ] && /bin/launchctl bootout system "$plist" >/dev/null 2>&1 || true
+    [ -e "$plist" ] && /bin/rm -f "$plist"
+}
+
+stop_agent "${POPUPPLIST}" "com.pharos.popup"
+stop_agent "${NOTIFYPLIST}" "com.pharos.notify"
+stop_daemon "${NOTIFYDPLIST}" "com.pharos.psnotifyd"
+
+/bin/rm -f /var/tmp/com.pharos.psnotifyd
+/usr/bin/killall Popup Notify PopupHelper psnotifyd >/dev/null 2>&1 || true
+
+if /usr/sbin/pkgutil --pkg-info com.pharos.pkg.notify >/dev/null 2>&1; then
+    /usr/sbin/pkgutil --forget com.pharos.pkg.notify >/dev/null 2>&1 || true
+fi
+
+[ -e "/Applications/Popup.app" ] && /bin/rm -rf "/Applications/Popup.app"
+[ -e "/Library/Application Support/Pharos/Popup.app" ] && /bin/rm -rf "/Library/Application Support/Pharos/Popup.app"
+[ -e "/Library/Application Support/Pharos/Notify.app" ] && /bin/rm -rf "/Library/Application Support/Pharos/Notify.app"
+[ -e "/usr/libexec/cups/backend/popup" ] && /bin/rm -f "/usr/libexec/cups/backend/popup"
+[ -w "/usr/share/cups/mime/pharos.convs" ] && /bin/rm -f "/usr/share/cups/mime/pharos.convs"
+
+exit 0
