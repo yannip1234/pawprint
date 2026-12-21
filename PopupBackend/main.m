@@ -1,7 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <notify.h>
+#import <pwd.h>
 #import <signal.h>
 #import <sys/socket.h>
+#import <sys/stat.h>
 #import <sys/wait.h>
 #import <netdb.h>
 #import <unistd.h>
@@ -246,6 +248,21 @@ static BOOL write_plaintext_stream(int outFD, NSData *popupBlock, FILE *inputFil
 
 #pragma mark - Popup.app Wake & IPC
 
+static BOOL popup_socket_ready(NSString *socketPath, uid_t expectedUID) {
+    struct stat st;
+    if (lstat(socketPath.fileSystemRepresentation, &st) != 0) {
+        return NO;
+    }
+    if (!S_ISSOCK(st.st_mode) || st.st_uid != expectedUID) {
+        return NO;
+    }
+    NSDictionary *reply = [PUIPC sendMessage:@{ @"action": @"ping" }
+                                toSocketPath:socketPath
+                                     timeout:1.0
+                                       error:nil];
+    return [reply[@"ok"] boolValue];
+}
+
 static NSString * _Nullable wait_for_popup_socket(NSString *expectedUser, NSTimeInterval timeout) {
     // Allow explicit socket override for headless automated integration testing
     const char *overrideSock = getenv("PHAROS_POPUP_SOCKET");
@@ -253,34 +270,47 @@ static NSString * _Nullable wait_for_popup_socket(NSString *expectedUser, NSTime
         return [NSString stringWithUTF8String:overrideSock];
     }
 
-    __block NSString *socketPath = nil;
-    __block BOOL done = NO;
+    if (expectedUser.length == 0) {
+        fprintf(stderr, "ERROR: popup - unknown user ''\n");
+        return nil;
+    }
+    struct passwd *pw = getpwnam(expectedUser.UTF8String);
+    if (!pw) {
+        fprintf(stderr, "ERROR: popup - unknown user '%s'\n", expectedUser.UTF8String);
+        return nil;
+    }
 
-    NSDistributedNotificationCenter *center = [NSDistributedNotificationCenter defaultCenter];
-    id observer = [center addObserverForName:@"com.pharos.popup.started"
-                                      object:nil
-                                       queue:nil
-                                  usingBlock:^(NSNotification *note) {
-        NSDictionary *info = note.userInfo;
-        NSString *user = info[@"User"];
-        NSString *sock = info[@"Socket"];
-        if (sock.length > 0 && (expectedUser.length == 0 || [user isEqualToString:expectedUser])) {
-            socketPath = [sock copy];
-            done = YES;
-        }
-    }];
+    uid_t targetUID = pw->pw_uid;
+    const char *dirOverride = getenv("PHAROS_POPUP_SOCKET_DIR");
+    NSString *sockDir = (dirOverride && dirOverride[0] != '\0')
+        ? [NSString stringWithUTF8String:dirOverride]
+        : @"/var/tmp";
+    NSString *socketPath = [sockDir stringByAppendingPathComponent:
+                            [NSString stringWithFormat:@"com.pharos.popup.%u.sock", targetUID]];
+
+    if (popup_socket_ready(socketPath, targetUID)) {
+        return socketPath;
+    }
 
     // Wake the user's LaunchAgent (com.pharos.popup.plist watches com.pharos.popup.start)
     notify_post("com.pharos.popup.start");
 
-    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
-    while (!done && [[NSDate date] compare:deadline] == NSOrderedAscending) {
-        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
-                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    NSDate *start = [NSDate date];
+    NSDate *deadline = [start dateByAddingTimeInterval:timeout];
+    BOOL retriedNotify = NO;
+
+    while ([[NSDate date] compare:deadline] == NSOrderedAscending) {
+        usleep(100000);
+        if (popup_socket_ready(socketPath, targetUID)) {
+            return socketPath;
+        }
+        if (!retriedNotify && [[NSDate date] timeIntervalSinceDate:start] >= 2.0) {
+            retriedNotify = YES;
+            notify_post("com.pharos.popup.start");
+        }
     }
 
-    [center removeObserver:observer];
-    return socketPath;
+    return nil;
 }
 
 #pragma mark - Main

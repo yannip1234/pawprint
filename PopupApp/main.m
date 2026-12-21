@@ -1,6 +1,6 @@
 #import <Cocoa/Cocoa.h>
-#import <notify.h>
 #import <unistd.h>
+#import <xpc/xpc.h>
 
 #import "PUArgumentParser.h"
 #import "PUCrypto.h"
@@ -260,6 +260,7 @@ static NSInteger query_notify_session_id(NSString *username) {
     win.delegate = self;
     win.contentView = container;
     win.level = NSFloatingWindowLevel;
+    win.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     [win center];
     self.window = win;
 
@@ -267,7 +268,11 @@ static NSInteger query_notify_session_id(NSString *username) {
         [win makeFirstResponder:firstResponder];
     }
 
-    [NSApp activateIgnoringOtherApps:YES];
+    if (@available(macOS 14.0, *)) {
+        [NSApp activate];
+    } else {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
     [win makeKeyAndOrderFront:nil];
     [NSApp runModalForWindow:win];
     [win orderOut:nil];
@@ -380,7 +385,6 @@ static NSInteger query_notify_session_id(NSString *username) {
 @property (nonatomic, copy) NSString *socketPath;
 @property (nonatomic, strong) NSLock *jobLock;
 @property (nonatomic, strong, nullable) NSTimer *idleTimer;
-@property (nonatomic, assign) int notifyToken;
 @property (nonatomic, assign) BOOL stayAlive;
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *autoAnswers;
 @end
@@ -391,18 +395,8 @@ static NSInteger query_notify_session_id(NSString *username) {
     self = [super init];
     if (self) {
         _jobLock = [[NSLock alloc] init];
-        _notifyToken = 0;
     }
     return self;
-}
-
-- (void)broadcastStarted {
-    NSString *user = NSUserName() ?: @"";
-    [[NSDistributedNotificationCenter defaultCenter]
-        postNotificationName:@"com.pharos.popup.started"
-                      object:nil
-                    userInfo:@{ @"User": user, @"Socket": self.socketPath ?: @"" }
-          deliverImmediately:YES];
 }
 
 - (void)resetIdleTimer {
@@ -425,7 +419,12 @@ static NSInteger query_notify_session_id(NSString *username) {
 }
 
 - (NSDictionary *)handleIPCRequest:(NSDictionary *)request {
-    if (![request[@"action"] isEqualToString:@"popupBlock"]) {
+    NSString *action = request[@"action"];
+    if ([action isEqualToString:@"ping"]) {
+        [self resetIdleTimer];
+        return @{ @"ok": @YES };
+    }
+    if (![action isEqualToString:@"popupBlock"]) {
         return @{ @"error": @"unknown action" };
     }
 
@@ -552,6 +551,8 @@ static NSInteger query_notify_session_id(NSString *username) {
         if ([args[i] isEqualToString:@"--socket"] && i + 1 < args.count) {
             self.socketPath = args[++i];
             self.stayAlive = YES;
+        } else if ([args[i] isEqualToString:@"--stay-alive"]) {
+            self.stayAlive = YES;
         } else if ([args[i] isEqualToString:@"--auto-answers"] && i + 1 < args.count) {
             NSData *jsonData = [args[++i] dataUsingEncoding:NSUTF8StringEncoding];
             id obj = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil];
@@ -573,8 +574,12 @@ static NSInteger query_notify_session_id(NSString *username) {
     }
 
     if (self.socketPath.length == 0) {
-        self.socketPath = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                           [NSString stringWithFormat:@"com.pharos.popup.%d.sock", getpid()]];
+        const char *dirOverride = getenv("PHAROS_POPUP_SOCKET_DIR");
+        NSString *sockDir = (dirOverride && dirOverride[0])
+            ? [NSString stringWithUTF8String:dirOverride]
+            : @"/var/tmp";
+        self.socketPath = [sockDir stringByAppendingPathComponent:
+                           [NSString stringWithFormat:@"com.pharos.popup.%u.sock", getuid()]];
     }
 
     __weak typeof(self) weakSelf = self;
@@ -591,23 +596,19 @@ static NSInteger query_notify_session_id(NSString *username) {
         return;
     }
 
-    // Listen for subsequent com.pharos.popup.start notifications while alive
-    notify_register_dispatch("com.pharos.popup.start", &_notifyToken, dispatch_get_main_queue(), ^(int token) {
-        (void)token;
-        [weakSelf broadcastStarted];
-        [weakSelf resetIdleTimer];
-    });
+    // Consume launchd's notifyd LaunchEvent stream so launchd does not respawn on idle exit
+    if (!self.stayAlive) {
+        xpc_set_event_stream_handler("com.apple.notifyd.matching", dispatch_get_main_queue(), ^(xpc_object_t event) {
+            (void)event;
+            [weakSelf resetIdleTimer];
+        });
+    }
 
-    [self broadcastStarted];
     [self resetIdleTimer];
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
-    if (_notifyToken) {
-        notify_cancel(_notifyToken);
-        _notifyToken = 0;
-    }
     [self.ipcServer stop];
 }
 

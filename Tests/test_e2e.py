@@ -13,9 +13,11 @@ End-to-end integration test suite for PawPrint macOS 27 native arm64 driver:
      RSA+AES encrypted `NotifyMessageBox` over PSCom TCP and verifies the encrypted reply!
 """
 
+import getpass
 import json
 import os
 import socket
+import stat
 import struct
 import subprocess
 import tempfile
@@ -139,8 +141,11 @@ def check_cups_discovery_and_filter():
     print("   [PASS] Discovery, command-job rejection, and abort_popup verified.")
 
 
-def run_mock_popup_and_lpd_e2e():
-    print("3. Running full end-to-end Popup + LPD encrypted print job test...")
+def run_mock_popup_and_lpd_e2e(use_uid_discovery: bool = False):
+    if use_uid_discovery:
+        print("3b. Running end-to-end Popup + LPD test with per-UID socket discovery...")
+    else:
+        print("3. Running full end-to-end Popup + LPD encrypted print job test...")
 
     # Start mock Popup Server (PSPOPUP 1005)
     popup_srv_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -243,7 +248,11 @@ def run_mock_popup_and_lpd_e2e():
     t_lpd.start()
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        popup_ipc_sock = os.path.join(tmpdir, "popup.sock")
+        popup_ipc_sock = (
+            os.path.join(tmpdir, f"com.pharos.popup.{os.getuid()}.sock")
+            if use_uid_discovery
+            else os.path.join(tmpdir, "popup.sock")
+        )
         captured_lpd_file = os.path.join(tmpdir, "captured_lpd.bin")
         captured_args_file = os.path.join(tmpdir, "captured_args.txt")
         fake_lpd_script = os.path.join(tmpdir, "fake_lpd.sh")
@@ -266,12 +275,16 @@ def run_mock_popup_and_lpd_e2e():
         popup_env = os.environ.copy()
         popup_env["PHAROS_POPUP_PORT"] = str(popup_port)
         popup_env["PHAROS_PSNOTIFYD_SOCKET"] = os.path.join(tmpdir, "nonexistent_notify.sock")
+        popup_env.pop("PHAROS_POPUP_SOCKET", None)
+        popup_cmd = [POPUP_APP_BIN]
+        if use_uid_discovery:
+            popup_env["PHAROS_POPUP_SOCKET_DIR"] = tmpdir
+            popup_cmd.append("--stay-alive")
+        else:
+            popup_cmd.extend(["--socket", popup_ipc_sock])
+        popup_cmd.extend(["--auto-answers", json.dumps({"Username": "yp2026"})])
         popup_proc = subprocess.Popen(
-            [
-                POPUP_APP_BIN,
-                "--socket", popup_ipc_sock,
-                "--auto-answers", json.dumps({"Username": "yp2026"}),
-            ],
+            popup_cmd,
             env=popup_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -283,19 +296,28 @@ def run_mock_popup_and_lpd_e2e():
                 break
             time.sleep(0.05)
         assert os.path.exists(popup_ipc_sock), "Popup.app failed to create IPC socket"
+        if use_uid_discovery:
+            mode = stat.S_IMODE(os.lstat(popup_ipc_sock).st_mode)
+            assert mode == 0o600, f"Expected per-UID socket mode 0600, got {oct(mode)}"
 
         try:
             backend_env = os.environ.copy()
             backend_env["DEVICE_URI"] = "popup://127.0.0.1/PawPrint-Popup"
             backend_env["PRINTER"] = "PawPrint-Printing"
-            backend_env["PHAROS_POPUP_SOCKET"] = popup_ipc_sock
+            backend_env.pop("PHAROS_POPUP_SOCKET", None)
+            backend_env.pop("PHAROS_POPUP_SOCKET_DIR", None)
+            if use_uid_discovery:
+                backend_env["PHAROS_POPUP_SOCKET_DIR"] = tmpdir
+            else:
+                backend_env["PHAROS_POPUP_SOCKET"] = popup_ipc_sock
             backend_env["PHAROS_LPD_PORT"] = str(lpd_port)
             backend_env["PHAROS_LPD_BACKEND"] = fake_lpd_script
+            job_user = getpass.getuser() if use_uid_discovery else "yannipang"
 
             res = subprocess.run(
                 [
                     POPUP_BACKEND_BIN,
-                    "101", "yannipang", "Thesis.pdf", "2",
+                    "101", job_user, "Thesis.pdf", "2",
                     "com.apple.print.PrintSettings.PMTotalSidesImaged=6 com.apple.print.JobInfo.PMApplicationName=Safari",
                     job_ps_file,
                 ],
@@ -537,7 +559,8 @@ def check_ppds():
 if __name__ == "__main__":
     check_architectures()
     check_cups_discovery_and_filter()
-    run_mock_popup_and_lpd_e2e()
+    run_mock_popup_and_lpd_e2e(use_uid_discovery=False)
+    run_mock_popup_and_lpd_e2e(use_uid_discovery=True)
     run_psnotifyd_e2e()
     check_ppds()
     print("\nALL END-TO-END TESTS PASSED!")
